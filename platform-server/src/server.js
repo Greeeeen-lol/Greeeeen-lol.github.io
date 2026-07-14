@@ -57,11 +57,36 @@ function sendFile(req, res, fullPath) {
   const range = req.headers.range;
 
   if (range) {
-    const parts = range.replace(/bytes=/, '').split('-');
-    const start = parseInt(parts[0], 10);
-    const end = parts[1] ? parseInt(parts[1], 10) : stat.size - 1;
+    const size = stat.size;
+    const m = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+    let start;
+    let end;
+    if (m) {
+      const startStr = m[1];
+      const endStr = m[2];
+      if (startStr === '') {
+        // Suffix range: "bytes=-N" → the last N bytes.
+        const suffix = parseInt(endStr, 10);
+        if (Number.isNaN(suffix) || suffix === 0) { start = NaN; }
+        else { start = Math.max(size - suffix, 0); end = size - 1; }
+      } else {
+        start = parseInt(startStr, 10);
+        end = endStr === '' ? size - 1 : parseInt(endStr, 10);
+      }
+    }
+
+    // Unsatisfiable / malformed → 416 with the total size, per RFC 7233.
+    if (!m || Number.isNaN(start) || Number.isNaN(end) || start > end || start >= size) {
+      res.writeHead(416, {
+        'Content-Range': `bytes */${size}`,
+        'Content-Type': contentType,
+      });
+      return res.end();
+    }
+
+    end = Math.min(end, size - 1); // clamp to the file
     res.writeHead(206, {
-      'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+      'Content-Range': `bytes ${start}-${end}/${size}`,
       'Accept-Ranges': 'bytes',
       'Content-Length': (end - start) + 1,
       'Content-Type': contentType,

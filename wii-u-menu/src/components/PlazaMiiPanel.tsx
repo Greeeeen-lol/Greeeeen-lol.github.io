@@ -23,12 +23,16 @@ type Props = {
   game: string;
   onClose: () => void;
   onStart: () => void;
+  // Opens the Nintendo eShop (the shortcut button beside Start).
+  onEshop: () => void;
+  // Shown for the (now-defunct) Miiverse / Profile shortcuts.
+  onNotify: (message: string) => void;
   // Registers the bubble DOM node so the 3D render loop can position it over
   // the Mii's head (null on unmount).
   onBubbleMount: (el: HTMLDivElement | null) => void;
 };
 
-export const PlazaMiiPanel: React.FC<Props> = ({ name, game, onClose, onStart, onBubbleMount }) => {
+export const PlazaMiiPanel: React.FC<Props> = ({ name, game, onClose, onStart, onEshop, onNotify, onBubbleMount }) => {
   const bubbleRef = useRef<HTMLDivElement>(null);
   const icon = GAME_ICONS[game];
   const titleText = game || 'Wii U';
@@ -98,7 +102,7 @@ export const PlazaMiiPanel: React.FC<Props> = ({ name, game, onClose, onStart, o
               <button className="start-btn" onClick={onStart}><span>Start</span></button>
             </div>
 
-            <button className="relative bg-white rounded-[20px] border-[3.5px] border-[#ffaa00] w-[146px] h-[104px] flex flex-col items-center justify-center cursor-pointer active:scale-95 transition-transform" style={{ boxShadow: '0 4px 8px rgba(0,0,0,0.08)' }}>
+            <button onClick={onEshop} className="relative bg-white rounded-[20px] border-[3.5px] border-[#ffaa00] w-[146px] h-[104px] flex flex-col items-center justify-center cursor-pointer active:scale-95 transition-transform" style={{ boxShadow: '0 4px 8px rgba(0,0,0,0.08)' }}>
               <div className="absolute -left-[16px] top-1/2 -translate-y-1/2 w-0 h-0 border-y-[14px] border-y-transparent border-r-[14px] border-r-[#ffaa00]" />
               <div className="absolute -left-[11px] top-1/2 -translate-y-1/2 w-0 h-0 border-y-[10px] border-y-transparent border-r-[10px] border-r-white z-10" />
               <svg className="w-[50px] h-[50px] text-[#ffaa00] mb-0.5 relative z-10" viewBox="0 0 24 24" fill="currentColor">
@@ -116,6 +120,11 @@ export const PlazaMiiPanel: React.FC<Props> = ({ name, game, onClose, onStart, o
             ].map((b) => (
               <button
                 key={b.label}
+                onClick={() => onNotify(
+                  b.label === 'Go to Miiverse'
+                    ? 'Miiverse services have ended.'
+                    : `${name}'s profile is unavailable.`
+                )}
                 className="w-full rounded-full py-3 px-5 flex items-center gap-4 border border-[#ccc] relative overflow-hidden group cursor-pointer"
                 style={{ background: 'linear-gradient(180deg,#ffffff 0%,#e8e8e8 100%)', boxShadow: '0 3px 6px rgba(0,0,0,0.08)' }}
               >

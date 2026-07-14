@@ -6,8 +6,12 @@ export const CustomCursor: React.FC = () => {
   const [isVisible, setIsVisible] = useState(false);
 
   useEffect(() => {
-    // Keep track of bound iframe documents and their cleanups
+    // Cleanups for per-document listeners (keyed by the iframe's loaded Document)
+    // and, separately, for the per-iframe 'load' listener (keyed by the iframe
+    // element — its document changes across reloads, so a Document key would
+    // strand the old cleanup).
     const iframeCleanups = new Map<Document, () => void>();
+    const loadListenerCleanups = new Map<HTMLIFrameElement, () => void>();
 
     const handleMouseMove = (clientX: number, clientY: number) => {
       setPosition({ x: clientX, y: clientY });
@@ -78,9 +82,11 @@ export const CustomCursor: React.FC = () => {
         // Run immediately
         injectStyle();
 
-        // Monitor if the style tag gets removed or replaced by application scripts, and re-inject it
+        // Re-inject if the app removes our style tag. Observe only <head>'s direct
+        // children (where the style lives) — NOT the whole subtree, which fires on
+        // every DOM mutation a busy game makes (huge, pointless callback volume).
         const iframeObserver = new MutationObserver(injectStyle);
-        iframeObserver.observe(doc.documentElement, { childList: true, subtree: true });
+        iframeObserver.observe(doc.head || doc.documentElement, { childList: true });
 
         // Translate iframe mouse coordinates to parent window space
         const getParentCoords = (e: MouseEvent) => {
@@ -130,14 +136,8 @@ export const CustomCursor: React.FC = () => {
       const onLoad = () => setupIframe(iframe);
       iframe.addEventListener('load', onLoad);
 
-      // Clean up load listener on unmount
-      const win = iframe.contentWindow;
-      const key = iframe.contentDocument || win?.document || ({} as any);
-      const currentCleanup = iframeCleanups.get(key);
-      iframeCleanups.set(key, () => {
-        if (currentCleanup) currentCleanup();
-        iframe.removeEventListener('load', onLoad);
-      });
+      // Clean up the load listener on unmount, keyed by the iframe element itself.
+      loadListenerCleanups.set(iframe, () => iframe.removeEventListener('load', onLoad));
 
       // Try setting up immediately if document exists and is ready
       try {
@@ -183,6 +183,7 @@ export const CustomCursor: React.FC = () => {
       observer.disconnect();
 
       iframeCleanups.forEach((cleanup) => cleanup());
+      loadListenerCleanups.forEach((cleanup) => cleanup());
     };
   }, []);
 

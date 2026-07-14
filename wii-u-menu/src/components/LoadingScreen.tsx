@@ -69,15 +69,17 @@ export function LoadingScreen({ onDone, isReady = true, appName = 'mii-maker', s
     audio.volume = 0.85;
     stockAudioRef.current = audio;
 
+    let resume: (() => void) | null = null;
     const playPromise = audio.play();
     if (playPromise) {
       playPromise.catch(() => {
-        const resume = () => { audio.play(); document.removeEventListener('click', resume); };
+        resume = () => { audio.play(); if (resume) document.removeEventListener('click', resume); };
         document.addEventListener('click', resume);
       });
     }
 
     return () => {
+      if (resume) document.removeEventListener('click', resume);
       audio.pause();
       audio.src = '';
       if (miiAudioRef.current) {
@@ -161,22 +163,24 @@ export function LoadingScreen({ onDone, isReady = true, appName = 'mii-maker', s
         audio.volume = 0.85;
         miiAudioRef.current = audio;
 
+        let miiResume: (() => void) | null = null;
         const playPromise = audio.play();
         if (playPromise) {
           playPromise.catch(() => {
-            const resume = () => { audio.play(); document.removeEventListener('click', resume); };
-            document.addEventListener('click', resume);
+            miiResume = () => { audio.play(); if (miiResume) document.removeEventListener('click', miiResume); };
+            document.addEventListener('click', miiResume);
           });
         }
 
         // Fade out stock audio volume
+        let fadeInterval: ReturnType<typeof setInterval> | undefined;
         const stockAudio = stockAudioRef.current;
         if (stockAudio) {
           const startVol = stockAudio.volume;
           const steps = 20;
           const stepTime = FADE_OUT_DURATION / steps;
           let step = 0;
-          const fadeInterval = setInterval(() => {
+          fadeInterval = setInterval(() => {
             step++;
             if (stockAudio && !stockAudio.paused) {
               stockAudio.volume = Math.max(0, startVol * (1 - step / steps));
@@ -192,16 +196,21 @@ export function LoadingScreen({ onDone, isReady = true, appName = 'mii-maker', s
           }
           setPhase('mii-play');
         }, FADE_OUT_DURATION);
-        return () => clearTimeout(t);
+        return () => {
+          clearTimeout(t);
+          if (fadeInterval) clearInterval(fadeInterval);
+          if (miiResume) document.removeEventListener('click', miiResume);
+        };
       } else {
         // eShop fadeout sequence: fade out stock audio and finish
+        let fadeInterval: ReturnType<typeof setInterval> | undefined;
         const stockAudio = stockAudioRef.current;
         if (stockAudio) {
           const startVol = stockAudio.volume;
           const steps = 20;
           const stepTime = FADE_OUT_DURATION / steps;
           let step = 0;
-          const fadeInterval = setInterval(() => {
+          fadeInterval = setInterval(() => {
             step++;
             if (stockAudio && !stockAudio.paused) {
               stockAudio.volume = Math.max(0, startVol * (1 - step / steps));
@@ -235,7 +244,10 @@ export function LoadingScreen({ onDone, isReady = true, appName = 'mii-maker', s
           setPhase('done');
           onDoneRef.current();
         }, FADE_OUT_DURATION);
-        return () => clearTimeout(t);
+        return () => {
+          clearTimeout(t);
+          if (fadeInterval) clearInterval(fadeInterval);
+        };
       }
     }
   }, [phase, isMii]);
@@ -259,6 +271,8 @@ export function LoadingScreen({ onDone, isReady = true, appName = 'mii-maker', s
   // Phase sequencing: mii-fadeout -> done
   useEffect(() => {
     if (phase === 'mii-fadeout') {
+      let audioFade: ReturnType<typeof setInterval> | undefined;
+      let mmFade: ReturnType<typeof setInterval> | undefined;
       // Fade out mii audio volume
       const miiAudio = miiAudioRef.current;
       if (miiAudio) {
@@ -266,12 +280,12 @@ export function LoadingScreen({ onDone, isReady = true, appName = 'mii-maker', s
         const steps = 20;
         const stepTime = FADE_OUT_DURATION / steps;
         let step = 0;
-        const fadeInterval = setInterval(() => {
+        audioFade = setInterval(() => {
           step++;
           if (miiAudio && !miiAudio.paused) {
             miiAudio.volume = Math.max(0, startVol * (1 - step / steps));
           }
-          if (step >= steps) clearInterval(fadeInterval);
+          if (step >= steps) clearInterval(audioFade);
         }, stepTime);
       }
 
@@ -302,7 +316,7 @@ export function LoadingScreen({ onDone, isReady = true, appName = 'mii-maker', s
             const steps = 20;
             const stepTime = FADE_OUT_DURATION / steps;
             let step = 0;
-            const fadeInterval = setInterval(() => {
+            mmFade = setInterval(() => {
               step++;
               if (mm && mm.gainNode) {
                 mm.gainNode.gain.setValueAtTime(
@@ -310,7 +324,7 @@ export function LoadingScreen({ onDone, isReady = true, appName = 'mii-maker', s
                   mm.audioContext.currentTime
                 );
               }
-              if (step >= steps) clearInterval(fadeInterval);
+              if (step >= steps) clearInterval(mmFade);
             }, stepTime);
           }
         } catch (e) {
@@ -326,7 +340,11 @@ export function LoadingScreen({ onDone, isReady = true, appName = 'mii-maker', s
         setPhase('done');
         onDoneRef.current();
       }, FADE_OUT_DURATION);
-      return () => clearTimeout(t);
+      return () => {
+        clearTimeout(t);
+        if (audioFade) clearInterval(audioFade);
+        if (mmFade) clearInterval(mmFade);
+      };
     }
   }, [phase]);
 

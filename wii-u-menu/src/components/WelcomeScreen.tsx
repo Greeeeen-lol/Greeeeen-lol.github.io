@@ -406,10 +406,11 @@ const GameIcon: React.FC<{ imageUrl: string; onStart: () => void }> = ({ imageUr
   >
     {imageUrl && <div className="reflection" style={{ '--img': `url('${imageUrl}')` } as React.CSSProperties}></div>}
     {imageUrl && <img className="game-icon" src={imageUrl} alt="Game Icon" />}
-    <button 
-      className="start-btn" 
+    <button
+      className="start-btn"
       onClick={() => {
-        playSfx('select');
+        // Software launch sounds are owned by the launcher (software-select).
+        // Playing 'select' here too would double up on real game starts.
         onStart();
       }}
     >
@@ -2740,6 +2741,29 @@ export function WelcomeScreen({
     }
   };
 
+  // Keep the latest handleEscapePress reachable from listeners that were bound
+  // to an iframe at load time (they'd otherwise capture a stale closure over
+  // showHomeMenu / showEshopIframe / showSystemSettingsIframe).
+  const handleEscapePressRef = useRef(handleEscapePress);
+  handleEscapePressRef.current = handleEscapePress;
+
+  // Bind the Escape→HOME handler to a game/app iframe exactly once. Guarding on
+  // the window avoids re-adding a fresh anonymous listener on every load event.
+  const attachIframeEscape = (win: Window | null) => {
+    if (!win || (win as any).__escBound) return;
+    try {
+      (win as any).__escBound = true;
+      win.addEventListener('keydown', (event: KeyboardEvent) => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          handleEscapePressRef.current();
+        }
+      });
+    } catch (err) {
+      console.warn('Could not attach keydown listener to iframe:', err);
+    }
+  };
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -2779,16 +2803,7 @@ export function WelcomeScreen({
     if (iframe.contentWindow) {
       patchIframeWindow(iframe.contentWindow);
     }
-    try {
-      iframe.contentWindow?.addEventListener('keydown', (event) => {
-        if (event.key === 'Escape') {
-          event.preventDefault();
-          handleEscapePress();
-        }
-      });
-    } catch (err) {
-      console.warn("Could not attach keydown listener to Mii Maker iframe:", err);
-    }
+    attachIframeEscape(iframe.contentWindow);
   };
 
   const handleSystemSettingsIframeLoad = (e: React.SyntheticEvent<HTMLIFrameElement>) => {
@@ -2801,16 +2816,7 @@ export function WelcomeScreen({
     if (iframe.contentWindow) {
       patchIframeWindow(iframe.contentWindow);
     }
-    try {
-      iframe.contentWindow?.addEventListener('keydown', (event) => {
-        if (event.key === 'Escape') {
-          event.preventDefault();
-          handleEscapePress();
-        }
-      });
-    } catch (err) {
-      console.warn("Could not attach keydown listener to eShop iframe:", err);
-    }
+    attachIframeEscape(iframe.contentWindow);
   };
 
   // Titles that signal real readiness themselves (postMessage 'game-ready')
@@ -2827,16 +2833,7 @@ export function WelcomeScreen({
     if (iframe.contentWindow) {
       patchIframeWindow(iframe.contentWindow);
     }
-    try {
-      iframe.contentWindow?.addEventListener('keydown', (event) => {
-        if (event.key === 'Escape') {
-          event.preventDefault();
-          handleEscapePress();
-        }
-      });
-    } catch (err) {
-      console.warn("Could not attach keydown listener to Minecraft iframe:", err);
-    }
+    attachIframeEscape(iframe.contentWindow);
   };
 
   const showToast = (msg: string) => {
@@ -3076,7 +3073,6 @@ export function WelcomeScreen({
               className="sys-icon rounded-2xl w-12 h-12 flex items-center justify-center cursor-pointer relative overflow-hidden transition-all hover:scale-105 active:scale-95 shadow-md border border-white/10 bg-white"
               onMouseEnter={() => playSfx('hover')}
               onClick={() => {
-                playSfx('select');
                 setShowHomeMenu(false);
                 launchEshop();
               }}
@@ -3230,6 +3226,34 @@ export function WelcomeScreen({
     setShowMinecraftLoading(false);
   };
 
+  const launchSystemSettings = () => {
+    (window as any).wiiuSoftwareActive = true;
+    playSfx('software-select');
+    stopMenuBgm();
+    setShowSystemSettingsLoading(true);
+    setShowSystemSettingsIframe(true);
+    setSystemSettingsIframeLoaded(false);
+  };
+
+  // Dispatch a plaza tile's Start button to the right launcher by app name.
+  // The plaza sets selectedPlazaMii.game to the featured tile's display name
+  // (see PLAZA_TILE_DEFS / handlePlazaPick); route every one, not just Eaglercraft.
+  const launchByAppName = (appName: string) => {
+    switch (appName) {
+      case 'Eaglercraft':      return launchMinecraft();
+      case 'Nintendo eShop':   return launchEshop();
+      case 'System Settings':  return launchSystemSettings();
+      case 'Mii Maker':        return launchMiiMaker();
+      case 'Internet Browser': return showToast('Internet Browser is loading...');
+      default: {
+        // Any other tile that maps to an installed title → launch it by id.
+        const match = installedGames.find(g => g.name === appName);
+        if (match) return launchTitle(match.titleId);
+        return; // unknown / non-launchable (e.g. a wandering Mii's game)
+      }
+    }
+  };
+
   // Release the game's blob: object URL when its iframe is torn down. Bundle
   // titles use a /vfs/ path (not a blob), so only revoke blob: URLs.
   useEffect(() => {
@@ -3242,6 +3266,15 @@ export function WelcomeScreen({
 
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
+      // Only trust messages from an iframe we host (the Mii Maker / eShop /
+      // Settings / game frames). This blocks any other window/tab from driving
+      // privileged actions like 'eshop-download'. Blob/VFS game frames report a
+      // "null" origin, so we match on the frame's window, not on origin.
+      if (event.source) {
+        const fromOwnFrame = Array.from(document.querySelectorAll('iframe'))
+          .some(f => f.contentWindow === event.source);
+        if (!fromOwnFrame) return;
+      }
       if (event.data) {
         if (event.data.type === 'miic-data-finalize') {
           setShowMiiIframe(false);
@@ -3783,7 +3816,6 @@ export function WelcomeScreen({
               <button 
                 className="start-btn" 
                 onClick={() => {
-                  playSfx('select');
                   launchMiiMaker();
                 }}
               >
@@ -3805,16 +3837,9 @@ export function WelcomeScreen({
                   className="absolute inset-0 w-full h-full object-cover"
                 />
               </div>
-              <button 
-                className="start-btn" 
-                onClick={() => {
-                  (window as any).wiiuSoftwareActive = true;
-                  playSfx('software-select');
-                  stopMenuBgm();
-                  setShowSystemSettingsLoading(true);
-                  setShowSystemSettingsIframe(true);
-                  setSystemSettingsIframeLoaded(false);
-                }}
+              <button
+                className="start-btn"
+                onClick={launchSystemSettings}
               >
                 <span>Start</span>
               </button>
@@ -3927,7 +3952,6 @@ export function WelcomeScreen({
               onMouseEnter={() => playSfx('hover')}
               onFocus={() => playSfx('hover')}
               onClick={() => {
-                playSfx('select');
                 launchEshop();
               }}
             >
@@ -4300,7 +4324,6 @@ export function WelcomeScreen({
             <div className="flex gap-4 pt-4 border-t border-gray-200/50">
               <button 
                 onClick={() => {
-                  playSfx('select');
                   launchMiiMaker();
                 }}
                 onMouseEnter={() => playSfx('hover')}
@@ -4527,7 +4550,9 @@ export function WelcomeScreen({
               name={selectedPlazaMii.name}
               game={selectedPlazaMii.game}
               onClose={closePlazaMii}
-              onStart={() => { if (selectedPlazaMii.game === 'Eaglercraft') launchMinecraft(); }}
+              onStart={() => { launchByAppName(selectedPlazaMii.game); }}
+              onEshop={launchEshop}
+              onNotify={showToast}
               onBubbleMount={(el) => plazaPickRef.current?.setBubble?.(el)}
             />
           )}

@@ -1,9 +1,22 @@
-const global = {};
-const process = { env: { NODE_DEBUG: false } };
+// Node-global shims some bundled libs expect. Guarded window assignment (not
+// top-level `const`) so a second classic script can't trip a redeclaration
+// SyntaxError, and so we never clobber a real value that already exists.
+window.global = window.global || {};
+if (!window.process) window.process = { env: { NODE_DEBUG: false } };
 
 // Serverless Mock API Fetch Interceptor
 (function() {
   const originalFetch = window.fetch;
+
+  // Account/stats backend (the fighting-game server). Configurable so the hosted
+  // build can point at a public tunnel instead of the visitor's own machine.
+  // Set window.ACCOUNT_BASE in platform-config.js for a deployed frontend.
+  const ACCOUNT_BASE = (function () {
+    if (window.ACCOUNT_BASE) return window.ACCOUNT_BASE.replace(/\/$/, '');
+    const h = location.hostname;
+    if (h === 'localhost' || h === '127.0.0.1' || h === '') return 'http://localhost:8080';
+    return ''; // hosted with no ACCOUNT_BASE set → relative (same-origin) requests
+  })();
   
   function extractNickname(miiData) {
     if (typeof miiData !== 'string') return null;
@@ -150,7 +163,7 @@ const process = { env: { NODE_DEBUG: false } };
             fetchOptions.body = options.body;
           }
           
-          const response = await originalFetch('http://localhost:8080' + pathname, fetchOptions);
+          const response = await originalFetch(ACCOUNT_BASE + pathname, fetchOptions);
           const responseText = await response.text();
           
           // If login was successful, save the token locally
@@ -303,7 +316,7 @@ const process = { env: { NODE_DEBUG: false } };
         const token = localStorage.getItem('authToken');
         if (token) {
           try {
-            const res = await originalFetch('http://localhost:8080/api/stats/profile', {
+            const res = await originalFetch(ACCOUNT_BASE + '/api/stats/profile', {
               headers: { 'Authorization': 'Bearer ' + token }
             });
             if (res.ok) {
@@ -339,7 +352,7 @@ const process = { env: { NODE_DEBUG: false } };
               const lib = await getLibrary();
               const miiObj = lib.find(m => m.id === id);
               if (miiObj) {
-                await originalFetch('http://localhost:8080/api/stats/mii', {
+                await originalFetch(ACCOUNT_BASE + '/api/stats/mii', {
                   method: 'POST',
                   headers: {
                     'Content-Type': 'application/json',
