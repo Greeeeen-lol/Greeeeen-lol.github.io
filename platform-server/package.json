@@ -6,7 +6,8 @@
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
-    "dev": "node src/server.js"
+    "dev": "node src/server.js",
+    "gen-manifest": "node scripts/gen-manifest.js"
   },
   "dependencies": {
     "cors": "^2.8.5",

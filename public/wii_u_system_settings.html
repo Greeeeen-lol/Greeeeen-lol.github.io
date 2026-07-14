@@ -4,6 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Wii U System Settings</title>
+    <!-- Offline system installer (window.SystemInstall): Reinstall + real Update. -->
+    <script src="/system-install.js"></script>
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     
@@ -455,12 +457,38 @@
             </div>
         </div>
 
+        <!-- Reinstall system software -->
+        <div class="absolute bottom-6 left-1/2 -translate-x-1/2 z-30">
+            <button onclick="askReinstall()" onmouseenter="playHoverSound()"
+                class="px-6 py-3 bg-white/90 hover:bg-white rounded-xl text-base font-bold text-gray-700 shadow border border-gray-200 flex items-center gap-2 transition-colors">
+                <i class="fa-solid fa-rotate text-[var(--wiiu-blue)]"></i> Reinstall System Software
+            </button>
+        </div>
+
         <div class="corner-btn back-corner" onmouseenter="playHoverSound()" onclick="goBack()">
             <div class="flex items-end relative ml-8 mb-1">
                 <svg width="60" height="50" viewBox="0 0 100 80" class="fill-[#666]"><path d="M45,20 C70,20 85,35 85,55 C85,65 75,75 65,80 C75,70 70,55 50,55 C60,55 60,40 45,40 L45,55 L15,30 L45,5 Z" /></svg>
                 <div class="b-button absolute -bottom-2 -right-4 shadow-sm z-10 border border-gray-200">B</div>
             </div>
             <span class="text-gray-700 font-semibold text-lg ml-6 mt-1">Back</span>
+        </div>
+    </div>
+
+    <!-- Reinstall System Software modal -->
+    <div id="reinstallModal" class="modal-overlay fixed inset-0 flex items-center justify-center">
+        <div class="bg-white p-8 rounded-3xl shadow-2xl border-2 border-gray-200 max-w-sm text-center relative overflow-hidden">
+            <div class="w-16 h-16 mx-auto bg-blue-50 rounded-full flex items-center justify-center mb-4 text-[var(--wiiu-blue)] text-3xl">
+                <i id="ri-icon" class="fa-solid fa-rotate"></i>
+            </div>
+            <h2 id="ri-title" class="text-2xl font-bold text-gray-700 mb-2">Reinstall System Software</h2>
+            <p id="ri-sub" class="text-gray-500 font-semibold mb-6">Re-download all system software (~46 MB)? Your saved games and data are kept.</p>
+            <div id="ri-bar-wrap" class="w-full h-5 bg-gray-200 rounded-full overflow-hidden shadow-inner border border-gray-300 mb-6" style="display:none">
+                <div id="ri-bar" class="h-full bg-[var(--wiiu-blue)]" style="width:0%; transition: width 0.2s linear;"></div>
+            </div>
+            <div id="ri-actions" class="flex gap-3 justify-center">
+                <button id="ri-yes" onclick="doReinstall()" onmouseenter="playHoverSound()" class="px-8 py-3 bg-[var(--wiiu-blue)] hover:brightness-110 rounded-xl text-lg font-bold text-white transition-all shadow">Yes</button>
+                <button onclick="closeReinstall()" onmouseenter="playHoverSound()" class="px-8 py-3 bg-gray-100 hover:bg-gray-200 rounded-xl text-lg font-bold text-gray-600 transition-colors shadow-inner">No</button>
+            </div>
         </div>
     </div>
 
@@ -973,24 +1001,32 @@
                 updActions('<div class="wiiu-btn" onclick="goBack()">OK</div>');
                 return;
             }
-            // A newer deploy exists — mock the download, then apply.
+            // A newer deploy exists — download the changed system assets for
+            // real (diffed by hash), then apply.
             updSet('A new system update was found.', 'Version ' + (info.version || '1.0.0'));
             const wrap = document.getElementById('upd-bar-wrap'); if (wrap) wrap.style.display = 'block';
             updActions('');
             const bar = document.getElementById('upd-bar');
-            let p = 0;
-            const iv = setInterval(() => {
-                p += Math.floor(Math.random() * 14) + 6;
-                if (p >= 100) {
-                    p = 100; clearInterval(iv);
-                    if (bar) bar.style.width = '100%';
-                    updSet('Installing update...', 'Do not turn off the power.');
-                    setTimeout(() => applyUpdate(info.build), 700);
-                } else {
-                    if (bar) bar.style.width = p + '%';
-                    updSet('Downloading update...', p + '%');
-                }
-            }, 220);
+            const mb = (b) => (b / 1048576).toFixed(1);
+            try {
+                await window.SystemInstall.updateSystem({
+                    onProgress: (p) => {
+                        if (p.phase === 'downloading') {
+                            const pct = p.bytesTotal ? Math.floor((p.bytesDone / p.bytesTotal) * 100) : 0;
+                            if (bar) bar.style.width = pct + '%';
+                            updSet('Downloading update...', mb(p.bytesDone) + ' / ' + mb(p.bytesTotal) + ' MB');
+                        } else if (p.phase === 'error') {
+                            updSet('Update failed.', p.error || 'Please try again.');
+                        }
+                    },
+                });
+                if (bar) bar.style.width = '100%';
+                updSet('Installing update...', 'Do not turn off the power.');
+                setTimeout(() => applyUpdate(info.build), 700);
+            } catch (e) {
+                updSet('Could not download the update.', 'Check your connection and try again.');
+                updActions('<div class="wiiu-btn" onclick="goBack()">Back</div>');
+            }
         }
         async function applyUpdate(build) {
             try {
@@ -1002,7 +1038,11 @@
                 }
                 if (window.caches) {
                     const keys = await caches.keys();
-                    await Promise.all(keys.filter(k => !k.startsWith('vfs-')).map(k => caches.delete(k)));
+                    // Keep installed games (vfs-*) AND the system assets we just
+                    // updated (system-assets); drop only the app-shell caches.
+                    await Promise.all(keys
+                        .filter(k => !k.startsWith('vfs-') && k !== 'system-assets')
+                        .map(k => caches.delete(k)));
                 }
                 localStorage.setItem(UPD_KEY, build);
                 // Let the SW reload guard re-run cleanly on the fresh load.
@@ -1240,6 +1280,58 @@
         function dmFmtSize(bytes) {
             if (bytes >= 1048576) return { num: Math.round(bytes / 1048576), unit: 'MB', cls: 'mb' };
             return { num: Math.max(1, Math.round(bytes / 1024)), unit: 'KB', cls: 'kb' };
+        }
+
+        // ── Reinstall system software ─────────────────────────────────────
+        function riSet(t, s) {
+            const T = document.getElementById('ri-title'); if (T && t != null) T.textContent = t;
+            const S = document.getElementById('ri-sub');   if (S && s != null) S.textContent = s;
+        }
+        function askReinstall() {
+            playClickSound();
+            riSet('Reinstall System Software', 'Re-download all system software (~46 MB)? Your saved games and data are kept.');
+            document.getElementById('ri-bar-wrap').style.display = 'none';
+            document.getElementById('ri-bar').style.width = '0%';
+            document.getElementById('ri-actions').style.display = 'flex';
+            document.getElementById('reinstallModal').classList.add('active');
+        }
+        function closeReinstall() {
+            playClickSound();
+            document.getElementById('reinstallModal').classList.remove('active');
+        }
+        async function doReinstall() {
+            playClickSound();
+            document.getElementById('ri-actions').style.display = 'none';
+            document.getElementById('ri-bar-wrap').style.display = 'block';
+            const bar = document.getElementById('ri-bar');
+            const mb = (b) => (b / 1048576).toFixed(1);
+            try {
+                riSet('Preparing…', 'Clearing old system software.');
+                await window.SystemInstall.uninstallSystem();
+                riSet('Downloading system software…', '0.0 MB');
+                await window.SystemInstall.installSystem({
+                    onProgress: (p) => {
+                        if (p.phase === 'downloading') {
+                            const pct = p.bytesTotal ? Math.floor((p.bytesDone / p.bytesTotal) * 100) : 0;
+                            if (bar) bar.style.width = pct + '%';
+                            riSet('Downloading system software…', mb(p.bytesDone) + ' / ' + mb(p.bytesTotal) + ' MB');
+                        } else if (p.phase === 'finalizing') {
+                            if (bar) bar.style.width = '100%';
+                            riSet('Finishing…', 'Almost done.');
+                        }
+                    },
+                });
+                riSet('Reinstall complete.', 'System software is ready.');
+                document.getElementById('ri-actions').innerHTML =
+                    '<button onclick="closeReinstall()" onmouseenter="playHoverSound()" class="px-8 py-3 bg-[var(--wiiu-blue)] hover:brightness-110 rounded-xl text-lg font-bold text-white shadow">OK</button>';
+                document.getElementById('ri-actions').style.display = 'flex';
+            } catch (e) {
+                riSet('Reinstall failed.', 'Check your connection and try again.');
+                document.getElementById('ri-bar-wrap').style.display = 'none';
+                document.getElementById('ri-actions').innerHTML =
+                    '<button onclick="closeReinstall()" onmouseenter="playHoverSound()" class="px-8 py-3 bg-gray-100 hover:bg-gray-200 rounded-xl text-lg font-bold text-gray-600 shadow-inner">Close</button>';
+                document.getElementById('ri-actions').style.display = 'flex';
+            }
         }
 
         function renderDataGames(games) {

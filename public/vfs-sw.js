@@ -57,6 +57,34 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // (1b) Installed SYSTEM assets — served cache-first from the 'system-assets'
+  // bucket (populated by public/system-install.js). This is what lets the
+  // console boot fully offline and stops the infinite "loading" when the
+  // backend is off. On a miss we fall through to the backend proxy below.
+  if (url.origin === self.location.origin &&
+      (url.pathname.startsWith('/local-assets/') || url.pathname.startsWith('/platform/assets/'))) {
+    event.respondWith((async () => {
+      const cache = await caches.open('system-assets');
+      const hit = await cache.match(url.pathname);
+      if (hit) return hit;
+      // Not installed yet → proxy to backend if configured, else pass through.
+      const target = backendUrlFor(url.pathname + url.search);
+      if (target) {
+        const headers = new Headers(event.request.headers);
+        headers.set('ngrok-skip-browser-warning', 'true');
+        return fetch(target, {
+          method: event.request.method,
+          headers,
+          redirect: 'follow',
+          body: (event.request.method === 'GET' || event.request.method === 'HEAD')
+            ? undefined : event.request.body,
+        }).catch((e) => new Response('Backend unreachable: ' + e, { status: 502 }));
+      }
+      return fetch(event.request);
+    })());
+    return;
+  }
+
   // (2) Backend proxy — only for our namespaces, only when a base is configured.
   if (url.origin === self.location.origin) {
     const target = backendUrlFor(url.pathname + url.search);
