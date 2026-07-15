@@ -173,6 +173,66 @@ export function FirstBootSetup({ onComplete }: { onComplete: () => void }) {
   const [allSetupDone, setAllSetupDone] = useState(false);
   const [createdMiiObj, setCreatedMiiObj] = useState<any>(null);
 
+  /* ── System software install (final step, step 7) ── */
+  const INSTALL_STEP = 7;
+  const [instPhase, setInstPhase] = useState<'idle' | 'downloading' | 'finalizing' | 'done' | 'error'>('idle');
+  const [instBytes, setInstBytes] = useState(0);
+  const [instTotal, setInstTotal] = useState(0);
+  const [instError, setInstError] = useState('');
+  const instStarted = useRef(false);
+
+  // Show the "All Set" splash and hand off to the shell. Called after the
+  // system software download finishes (or is skipped / installer unavailable).
+  const completeSetup = useCallback(() => {
+    localStorage.setItem('wiiuFirstBootComplete', 'true');
+    setAllSetupDone(true);
+    setTimeout(() => { onComplete(); }, 2000);
+  }, [onComplete]);
+
+  const runInstall = useCallback(() => {
+    const SI = (window as any).SystemInstall;
+    if (!SI || typeof SI.installSystem !== 'function') {
+      // Installer script missing — don't block first boot.
+      completeSetup();
+      return;
+    }
+    setInstError('');
+    setInstPhase('downloading');
+    SI.installSystem({
+      onProgress: (p: any) => {
+        if (p.phase === 'downloading') {
+          setInstBytes(p.bytesDone || 0);
+          setInstTotal(p.bytesTotal || 0);
+        } else if (p.phase === 'finalizing') {
+          setInstPhase('finalizing');
+        } else if (p.phase === 'error') {
+          setInstError(p.error || 'Download failed');
+          setInstPhase('error');
+        }
+      },
+    }).then(() => {
+      setInstPhase('done');
+      completeSetup();
+    }).catch(() => {
+      setInstPhase('error');
+    });
+  }, [completeSetup]);
+
+  // NNID done (or skipped) → advance to the system-software download step.
+  const finishSetup = useCallback(() => { goTo(INSTALL_STEP); }, [goTo]);
+
+  // Auto-start the download when we reach the install step.
+  useEffect(() => {
+    if (step !== INSTALL_STEP || instStarted.current) return;
+    instStarted.current = true;
+    runInstall();
+  }, [step, runInstall]);
+
+  const retryInstall = useCallback(() => {
+    instStarted.current = true;
+    runInstall();
+  }, [runInstall]);
+
   useEffect(() => {
     if (step !== 5) return;
     fetch('/api/library').then(r => r.json()).then(lib => {
@@ -351,11 +411,11 @@ export function FirstBootSetup({ onComplete }: { onComplete: () => void }) {
         return;
       }
 
+      // Mark first-boot done now so a quit during the download doesn't strand
+      // the (already-created) account in re-registration; then run the install.
       localStorage.setItem('wiiuFirstBootComplete', 'true');
-      setAllSetupDone(true);
-      setTimeout(() => {
-        onComplete();
-      }, 2000);
+      setLoading(false);
+      finishSetup();
     } catch (e) {
       setNnidError('Network connection failed');
       setLoading(false);
@@ -364,10 +424,7 @@ export function FirstBootSetup({ onComplete }: { onComplete: () => void }) {
 
   const handleSkipAccount = () => {
     localStorage.setItem('wiiuFirstBootComplete', 'true');
-    setAllSetupDone(true);
-    setTimeout(() => {
-      onComplete();
-    }, 2000);
+    finishSetup();
   };
 
   /* ── date boundaries capping ── */
@@ -392,6 +449,7 @@ export function FirstBootSetup({ onComplete }: { onComplete: () => void }) {
       case 4: return 'Set Time Zone';
       case 5: return 'Create Your Mii';
       case 6: return 'Nintendo Network ID';
+      case 7: return 'System Software';
       default: return 'Setup';
     }
   };
@@ -654,6 +712,69 @@ export function FirstBootSetup({ onComplete }: { onComplete: () => void }) {
             </div>
           </div>
         );
+
+      /* ─────── SYSTEM SOFTWARE DOWNLOAD ─────── */
+      case 7: {
+        const mb = (b: number) => (b / 1048576).toFixed(1);
+        const pct = instTotal ? Math.min(100, Math.floor((instBytes / instTotal) * 100)) : 0;
+        return (
+          <div className="flex flex-col items-center gap-6 text-center max-w-md w-full animate-fade-in bg-white/70 backdrop-blur-md p-8 rounded-3xl border border-white/50 shadow-md">
+            <div className="w-16 h-16 rounded-full bg-[#006e68]/10 border border-[#006e68]/20 flex items-center justify-center shadow-sm">
+              <svg viewBox="0 0 24 24" className="w-9 h-9 text-[#006e68] fill-none stroke-current" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <path d="M7 10l5 5 5-5" /><path d="M12 15V3" />
+              </svg>
+            </div>
+
+            {instPhase === 'error' ? (
+              <>
+                <h2 className="text-2xl font-bold text-gray-800 tracking-tight">Download Failed</h2>
+                <p className="text-gray-500 text-sm leading-relaxed max-w-xs">
+                  {instError || 'Could not download the system software.'} Make sure you're connected, then try again.
+                </p>
+                <div className="flex flex-col gap-2.5 w-full mt-2">
+                  <button
+                    onClick={retryInstall}
+                    className="py-3 bg-[#006e68] hover:bg-[#005752] text-white font-extrabold text-sm rounded-xl transition-all shadow-sm active:scale-95 cursor-pointer"
+                  >
+                    Try Again
+                  </button>
+                  <button
+                    onClick={completeSetup}
+                    className="py-2.5 bg-gray-200 hover:bg-gray-300 text-gray-700 font-extrabold text-xs rounded-xl transition-all cursor-pointer"
+                  >
+                    Skip for Now
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <h2 className="text-2xl font-bold text-gray-800 tracking-tight">Preparing Your Console</h2>
+                <p className="text-gray-500 text-sm leading-relaxed max-w-xs">
+                  {instPhase === 'finalizing'
+                    ? 'Finishing up…'
+                    : 'Downloading system software so you can play offline. This only happens once.'}
+                </p>
+
+                <div className="w-full">
+                  <div className="w-full h-5 bg-gray-200 rounded-full overflow-hidden shadow-inner border border-gray-300">
+                    <div
+                      className="h-full bg-[#006e68] transition-[width] duration-200 ease-linear"
+                      style={{ width: (instPhase === 'finalizing' ? 100 : pct) + '%' }}
+                    />
+                  </div>
+                  <div className="flex justify-between items-baseline mt-2 text-xs font-bold text-gray-500">
+                    <span>{instPhase === 'finalizing' ? 100 : pct}%</span>
+                    <span>{instTotal ? `${mb(instBytes)} / ${mb(instTotal)} MB` : 'Connecting…'}</span>
+                  </div>
+                </div>
+
+                <p className="text-gray-400 text-[11px]">Please don't turn off the power.</p>
+              </>
+            )}
+          </div>
+        );
+      }
 
       default:
         return null;
